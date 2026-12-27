@@ -26,11 +26,13 @@
 //
 // # Delivery semantics
 //
-// Subscriber.Send is best-effort and non-blocking. If the buffer is full, the
-// tick is dropped rather than back-pressuring the producer. This keeps probe
-// execution decoupled from slow observers. Observer trusts its Subscriber for
-// tick filtering, so direct users should construct both with the same probe names
-// when they expect Names and Errors to describe the same set.
+// Subscriber.Send is best-effort and non-blocking. The shared buffer can hold
+// one round of results from all configured probes. Once the buffer is full,
+// Send drops incoming ticks so a slow observer cannot block the producer.
+//
+// Observer trusts its Subscriber for tick filtering, so direct users should
+// construct both with the same probe names when they expect Names and Errors
+// to describe the same set.
 //
 // # Example
 //

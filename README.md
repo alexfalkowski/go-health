@@ -66,8 +66,8 @@ import "github.com/alexfalkowski/go-health/v2/server"
 - `probe.Stop` is safe before start, safe to call multiple times, cancels the
   context for in-flight checks, and waits for the probe worker to exit.
 - `server.Start` waits for each service's initial checks before returning.
-  Observer state is updated asynchronously after those probe ticks are fanned
-  out.
+  Each service queues its initial results before periodic ticks. Observers
+  process these results asynchronously.
 - Call `server.Start` once after setup, then call `server.Stop` once after
   `Start` returns, typically during process shutdown.
 - Use a shutdown context that can remain valid until `Stop` finishes cleanup; if
@@ -87,8 +87,8 @@ import "github.com/alexfalkowski/go-health/v2/server"
 - `server.NewOnlineRegistration` builds a registration named `online`; use
   `server.NewRegistration` with `checker.NewOnlineChecker` if you need another
   probe name.
-- `subscriber.Subscriber` sends ticks on a best-effort, non-blocking channel; a
-  slow observer can miss intermediate ticks.
+- `subscriber.Subscriber` shares a buffer across its configured probe names.
+  It holds as many ticks as there are names and drops incoming ticks when full.
 - `subscriber.Observer` starts with `nil` errors for every tracked probe name
   and updates as ticks arrive.
 - `server.Error(kind)` joins the current errors for every service that has an

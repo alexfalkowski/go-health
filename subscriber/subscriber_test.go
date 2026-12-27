@@ -96,6 +96,21 @@ func TestSubscriberDropsTicksWhenBufferIsFull(t *testing.T) {
 	}
 }
 
+func TestSubscriberBuffersSimultaneousProbeResults(t *testing.T) {
+	t.Parallel()
+
+	s := subscriber.NewSubscriber([]string{cacheProbeName, dbProbeName})
+	cache := probe.NewTick(cacheProbeName, nil)
+	dbFailure := probe.NewTick(dbProbeName, errors.New("db failed"))
+
+	s.Send(cache)
+	s.Send(dbFailure)
+	s.Close()
+
+	require.Equal(t, cache, <-s.Receive())
+	require.Equal(t, dbFailure, <-s.Receive())
+}
+
 func TestObserverStartsWithNilErrorsForTrackedNames(t *testing.T) {
 	t.Parallel()
 
