@@ -4,8 +4,11 @@ Part of the [accepted-design index](../accepted-design.md).
 
 ## Tick delivery and initial state
 
-`Subscriber` forwards matching probe ticks without blocking. When its buffer
-is full, it drops the incoming tick so a slow consumer cannot stall fan-out.
+`Subscriber` forwards matching probe ticks without blocking. Its shared buffer
+holds as many ticks as there are configured names. A service queues each probe's
+first result before periodic ticks so the entire initial round fits. When the
+buffer is full, the subscriber drops incoming ticks.
+
 An observer processes ticks in a background goroutine and protects state
 reads with a read/write mutex. It starts with `nil` errors for its configured
 probe names and tracks the last tick it processed for each name. An initial

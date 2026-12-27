@@ -216,6 +216,45 @@ func TestInvalidPeriod(t *testing.T) {
 	require.ErrorIs(t, ob.Error(), probe.ErrInvalidPeriod)
 }
 
+func TestObserverKeepsFailuresWhenProbesReportTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := server.NewServer()
+		t.Cleanup(func() { _ = s.Stop(context.Background()) })
+
+		release := make(chan struct{})
+		errDB := errors.New("db failed")
+		cache := &dynamicChecker{}
+		s.Register("test",
+			server.NewRegistration("slow", time.Hour, testchecker.NewReleasableStartChecker(release)),
+			server.NewRegistration("cache", period, cache),
+			server.NewRegistration("db", time.Hour, checker.NewReadyChecker(errDB)),
+			server.NewRegistration("invalid", 0, checker.NewNoopChecker()),
+		)
+		require.NoError(t, s.Observe("test", "readyz", "cache", "db", "invalid"))
+
+		// Let the cache run again while the slow initial check holds up fan-out.
+		time.AfterFunc(2*period, func() {
+			close(release)
+		})
+		require.NoError(t, s.Start(t.Context()))
+		synctest.Wait()
+
+		err := s.Error("readyz")
+		require.ErrorIs(t, err, errDB)
+		require.ErrorIs(t, err, probe.ErrInvalidPeriod)
+
+		errCache := errors.New("cache failed")
+		cache.Set(errCache)
+		time.Sleep(period)
+		synctest.Wait()
+
+		err = s.Error("readyz")
+		require.ErrorIs(t, err, errCache)
+		require.ErrorIs(t, err, errDB)
+		require.ErrorIs(t, err, probe.ErrInvalidPeriod)
+	})
+}
+
 func TestValidTCPChecker(t *testing.T) {
 	s := server.NewServer()
 	defer func() { _ = s.Stop(context.Background()) }()

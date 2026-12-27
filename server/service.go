@@ -20,14 +20,14 @@ var ErrProbeNotFound = errors.New("health: probe not found")
 // NewService returns a Service with no registered probes or observers.
 func NewService() *Service {
 	return &Service{
-		registry:      make(map[string]*probe.Probe),
-		observers:     make(map[string]*subscriber.Observer),
-		subscriptions: make(map[string]*subscriber.Subscriber),
-		done:          make(chan struct{}),
-		ticks:         make(chan *probe.Tick, 1),
-		registryWG:    &sync.WaitGroup{},
-		subscriberWG:  &sync.WaitGroup{},
-		subscribers:   []*subscriber.Subscriber{},
+		registry:        make(map[string]*probe.Probe),
+		observers:       make(map[string]*subscriber.Observer),
+		subscriptions:   make(map[string]*subscriber.Subscriber),
+		done:            make(chan struct{}),
+		ticks:           make(chan *probe.Tick, 1),
+		registryGroup:   &sync.WaitGroup{},
+		subscriberGroup: &sync.WaitGroup{},
+		subscribers:     []*subscriber.Subscriber{},
 	}
 }
 
@@ -41,16 +41,16 @@ func NewService() *Service {
 // Start once after setup, then call Stop once after Start returns during
 // shutdown.
 type Service struct {
-	registry      map[string]*probe.Probe
-	observers     map[string]*subscriber.Observer
-	subscriptions map[string]*subscriber.Subscriber
-	done          chan struct{}
-	ticks         chan *probe.Tick
-	registryWG    *sync.WaitGroup
-	subscriberWG  *sync.WaitGroup
-	subscribers   []*subscriber.Subscriber
-	mux           sync.Mutex
-	running       bool
+	registry        map[string]*probe.Probe
+	observers       map[string]*subscriber.Observer
+	subscriptions   map[string]*subscriber.Subscriber
+	done            chan struct{}
+	ticks           chan *probe.Tick
+	registryGroup   *sync.WaitGroup
+	subscriberGroup *sync.WaitGroup
+	subscribers     []*subscriber.Subscriber
+	mux             sync.Mutex
+	running         bool
 }
 
 // Register registers all the given probe registrations.
@@ -127,9 +127,9 @@ func (s *Service) Observe(kind string, names ...string) error {
 
 // Start starts all registered probes and begins fan-out to subscribers.
 //
-// Start runs probes concurrently and waits for each probe's initial check before
-// returning; observer state is updated asynchronously after those ticks are
-// fanned out. Call Stop once after Start has returned during normal shutdown. If
+// Start runs probes concurrently and queues every initial result before any
+// periodic ticks. Observers process those results asynchronously.
+// Call Stop once after Start has returned during normal shutdown. If
 // a probe fails to start, Start cleans up partially started probes and
 // subscriptions and leaves the service stopped. Calling Start again with a live
 // context while the service is already running is a no-op that returns nil.
@@ -153,10 +153,16 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 
+	s.subscriberGroup.Go(s.sendToSubscribers)
+
+	// A fast probe may already have repeated while slower checks finished.
+	// Queue each initial tick before repeats can fill a subscriber's buffer.
+	for _, ch := range tickChannels {
+		if tick, ok := <-ch; ok {
+			s.ticks <- tick
+		}
+	}
 	s.mergeChannels(tickChannels)
-	s.subscriberWG.Go(func() {
-		s.sendToSubscribers()
-	})
 
 	s.running = true
 	return nil
@@ -186,7 +192,7 @@ func (s *Service) Stop(ctx context.Context) error {
 
 	// Signal all sendTick goroutines to stop and wait for them to finish.
 	close(s.done)
-	if err := wait(ctx, s.registryWG); err != nil {
+	if err := wait(ctx, s.registryGroup); err != nil {
 		return err
 	}
 
@@ -194,7 +200,7 @@ func (s *Service) Stop(ctx context.Context) error {
 	close(s.ticks)
 
 	// Wait for the fan-out goroutine to drain/exit and close all subscribers.
-	if err := wait(ctx, s.subscriberWG); err != nil {
+	if err := wait(ctx, s.subscriberGroup); err != nil {
 		return err
 	}
 
@@ -261,7 +267,7 @@ func (s *Service) startProbes(ctx context.Context) ([]<-chan *probe.Tick, error)
 
 func (s *Service) mergeChannels(tickChannels []<-chan *probe.Tick) {
 	for _, ch := range tickChannels {
-		s.registryWG.Go(func() {
+		s.registryGroup.Go(func() {
 			s.sendTick(ch)
 		})
 	}
@@ -270,8 +276,8 @@ func (s *Service) mergeChannels(tickChannels []<-chan *probe.Tick) {
 func (s *Service) prepareStart() {
 	s.done = make(chan struct{})
 	s.ticks = make(chan *probe.Tick, 1)
-	s.registryWG = &sync.WaitGroup{}
-	s.subscriberWG = &sync.WaitGroup{}
+	s.registryGroup = &sync.WaitGroup{}
+	s.subscriberGroup = &sync.WaitGroup{}
 
 	s.subscribers = make([]*subscriber.Subscriber, 0, len(s.observers))
 	for kind, observer := range s.observers {

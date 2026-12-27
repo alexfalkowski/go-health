@@ -9,10 +9,9 @@ import (
 
 // NewSubscriber returns a Subscriber for the given probe names.
 //
-// The names slice is cloned so later caller mutations do not change the
-// subscription.
+// The subscriber copies names and sizes its shared tick buffer to len(names).
 func NewSubscriber(names []string) *Subscriber {
-	return &Subscriber{names: slices.Clone(names), ticks: make(chan *probe.Tick, 1)}
+	return &Subscriber{names: slices.Clone(names), ticks: make(chan *probe.Tick, len(names))}
 }
 
 // Subscriber forwards matching probe ticks to interested consumers.
