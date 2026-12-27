@@ -6,6 +6,8 @@ Part of the [accepted-design index](../accepted-design.md).
 
 `Subscriber` forwards matching probe ticks without blocking. When its buffer
 is full, it drops the incoming tick so a slow consumer cannot stall fan-out.
+The buffer holds one tick per configured name, so probes that report together
+do not displace each other's results.
 An observer processes ticks in a background goroutine and protects state
 reads with a read/write mutex. It starts with `nil` errors for its configured
 probe names and tracks the last tick it processed for each name. An initial

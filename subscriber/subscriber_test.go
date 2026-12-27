@@ -96,6 +96,22 @@ func TestSubscriberDropsTicksWhenBufferIsFull(t *testing.T) {
 	}
 }
 
+func TestSubscriberBuffersOneTickPerName(t *testing.T) {
+	t.Parallel()
+
+	s := subscriber.NewSubscriber([]string{dbProbeName, cacheProbeName})
+	ticks := []*probe.Tick{probe.NewTick(dbProbeName, nil), probe.NewTick(cacheProbeName, nil)}
+
+	for _, tick := range ticks {
+		s.Send(tick)
+	}
+	s.Close()
+
+	for _, tick := range ticks {
+		require.Equal(t, tick, <-s.Receive())
+	}
+}
+
 func TestObserverStartsWithNilErrorsForTrackedNames(t *testing.T) {
 	t.Parallel()
 
